@@ -3,8 +3,8 @@
 //! proofs to the mock beacon node, which verifies them against a fake CL.
 //!
 //! A case gives the behavior of the fakes, the steps of the CL, and the calls that the EL gets.
-//! A `Wait` step gives the whole `Outcome` that zkboost counts at that time. Every case also
-//! checks the invariants of `Harness::check_invariants`.
+//! A `Wait` step gives the whole `Outcome` that zkboost counts at that time, and checks the
+//! invariants of `Harness::check_invariants`. Every case ends with a `Wait`.
 
 use crate::harness::{
     Case, NEW_PAYLOAD, NEW_PAYLOAD_WITH_WITNESS, Outcome, Scenario,
@@ -98,6 +98,7 @@ cases! {
             Get("health", 200),
             Get("dashboard", 200),
             Get("unknown", 404),
+            Wait(NONE),
         ],
         el_calls: &[
             "engine_forkchoiceUpdatedV4",
@@ -112,7 +113,7 @@ cases! {
     /// EL.
     test_el_unreachable: Case {
         scenario: Scenario { el_unreachable: true, provers: &[], ..Scenario::DEFAULT },
-        steps: &[Call("engine_forkchoiceUpdatedV4")],
+        steps: &[Call("engine_forkchoiceUpdatedV4"), Wait(NONE)],
         el_calls: &[],
     },
 
@@ -122,8 +123,8 @@ cases! {
         scenario: Scenario { witness_unsupported: true, ..Scenario::DEFAULT },
         steps: &[
             NewPayload,
-            Wait(Outcome { valid_payloads: 1, missing_witnesses: 1, ..NONE }),
             Call(NEW_PAYLOAD_WITH_WITNESS),
+            Wait(Outcome { valid_payloads: 1, missing_witnesses: 1, ..NONE }),
         ],
         el_calls: &[NEW_PAYLOAD_WITH_WITNESS, NEW_PAYLOAD, NEW_PAYLOAD_WITH_WITNESS],
     },
@@ -169,8 +170,9 @@ cases! {
         el_calls: &[NEW_PAYLOAD_WITH_WITNESS],
     },
 
+    /// The mock proof takes 1 hour, so only the timeout ends it.
     test_proof_timeout_not_submitted: Case {
-        scenario: Scenario { proving_ms: 3000, proof_timeout_secs: 1, ..Scenario::DEFAULT },
+        scenario: Scenario { proving_ms: 3_600_000, proof_timeout_secs: 1, ..Scenario::DEFAULT },
         steps: &[NewPayload, Wait(Outcome { prove_timeouts: 1, ..STARTED })],
         el_calls: &[NEW_PAYLOAD_WITH_WITNESS],
     },

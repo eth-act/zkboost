@@ -153,9 +153,10 @@ impl ProofDispatcher {
             witness,
             witness_fetch,
         } = result;
+        let header = header_task.await;
         self.metrics.new_payload(status);
         let valid = status == PayloadStatus::Valid;
-        let (header, params) = match header_task.await {
+        let (header, params) = match header {
             Ok(Ok(decoded)) => decoded,
             error => {
                 warn!(parent: &request_span, ?error, "new payload request not decodable");
