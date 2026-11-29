@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.20.1](https://github.com/eth-act/zkboost/compare/v0.20.0...v0.20.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* remove pat and fix race of metrics ([#109](https://github.com/eth-act/zkboost/issues/109)) ([f2fc27a](https://github.com/eth-act/zkboost/commit/f2fc27a045b049e7e029f0756fcf6ec05c836597))
+* update ere-guests to v0.20.2 ([#107](https://github.com/eth-act/zkboost/issues/107)) ([f49de58](https://github.com/eth-act/zkboost/commit/f49de58709f4305d13a5b96b162664708096a704))
+
 ## [0.20.0](https://github.com/eth-act/zkboost/compare/v0.19.3...v0.20.0) (2026-11-24)
 
 
