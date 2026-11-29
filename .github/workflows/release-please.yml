@@ -19,6 +19,12 @@ jobs:
         with:
           target-branch: ${{ github.ref_name }}
 
+      - name: Publish release
+        if: steps.release.outputs.release_created
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit --repo "${{ github.repository }}" "${{ steps.release.outputs.tag_name }}" --draft=false
+
       - uses: actions/checkout@v4
         if: steps.release.outputs.pr
         with:
