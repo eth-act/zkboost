@@ -404,15 +404,19 @@ fn verifiers(proof_engine_json: &str) -> anyhow::Result<HashMap<u8, Verifier>> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::{collections::HashMap, fs};
 
+    use stateless_validator_downloader::download;
     use strum::IntoEnumIterator;
+    use tokio::task::JoinSet;
     use zkboost_server::{
-        beacon::execution_proof::MockProof, proof::proof_type::ProofType,
-        stateless_validator_common::SszEncode,
+        beacon::execution_proof::MockProof,
+        engine::payload::public_values,
+        proof::proof_type::ProofType,
+        stateless_validator_common::{SszEncode, guest::StatelessInput},
     };
 
-    use crate::{DEFAULT_PROOF_ENGINE_JSON, MockBeaconNode};
+    use crate::{DEFAULT_PROOF_ENGINE_JSON, MockBeaconNode, ProofEngine};
 
     fn mock_beacon_node() -> MockBeaconNode {
         let endpoint: url::Url = "http://127.0.0.1:1".parse().unwrap();
@@ -439,12 +443,23 @@ mod tests {
         }
     }
 
-    /// The fixture proof of every proof type passes its verifier with the fixture public values.
+    /// The fixture proof of every proof type passes its verifier with the public values of the
+    /// fixture stateless input.
+    ///
+    ///
+    /// The stateless input is
+    /// `test_arithmetic[fork_Amsterdam-blockchain_test-opcode_ADD--benchmark-gas-value_30M]`
+    /// in `tests-zkevm-benchmark@v21.0.7`.
     #[test]
     fn test_fixture_proofs_verify() {
         let node = mock_beacon_node();
         let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixture");
+        let stateless_input = fs::read(format!("{fixture}/stateless_input.bin")).unwrap();
+        let (fork, input) = StatelessInput::from_schema_prefixed_ssz(&stateless_input).unwrap();
+        let expected_public_values =
+            public_values(&input.new_payload_request, fork, input.chain_id);
         let public_values = fs::read(format!("{fixture}/public_values.bin")).unwrap();
+        assert_eq!(public_values, expected_public_values);
         for proof_type in ProofType::iter() {
             let version = proof_type.zkvm_kind().sdk_version();
             let path = format!("{fixture}/stateless-validator-{proof_type}-{version}.proof");
@@ -452,5 +467,31 @@ mod tests {
             node.verify_proof(proof_type as u8, &proof, &public_values)
                 .unwrap_or_else(|error| panic!("{path}: {error:#}"));
         }
+    }
+
+    /// The fixture `proof-engine.json` holds the program verifying key of every guest that the
+    /// pinned ere-guests tag registers.
+    #[tokio::test]
+    async fn test_fixture_proof_engine_matches_ere_guests() {
+        let proof_engine: ProofEngine = serde_json::from_str(DEFAULT_PROOF_ENGINE_JSON).unwrap();
+        let mut program_vks: HashMap<_, _> = (proof_engine.execution_proofs.iter())
+            .map(|entry| (entry.proof_type, entry.program_vk.clone()))
+            .collect();
+        assert_eq!(proof_engine.execution_proofs.len(), program_vks.len());
+        let mut downloads = JoinSet::from_iter(ProofType::iter().map(|proof_type| async move {
+            let (stateless_validator, zkvm) = proof_type.as_str().split_once('-').unwrap();
+            let guest = download(stateless_validator.parse().unwrap(), zkvm.parse().unwrap());
+            (proof_type, guest.await)
+        }));
+        while let Some(result) = downloads.join_next().await {
+            let (proof_type, guest) = result.unwrap();
+            let program_vk = guest.unwrap_or_else(|error| panic!("{proof_type}: {error:#}"));
+            assert_eq!(
+                program_vks.remove(&(proof_type as u8)),
+                Some(program_vk.program_vk),
+                "{proof_type}"
+            );
+        }
+        assert!(program_vks.is_empty());
     }
 }

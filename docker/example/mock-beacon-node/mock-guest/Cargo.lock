@@ -2854,8 +2854,8 @@ dependencies = [
 
 [[package]]
 name = "stateless-validator-common"
-version = "0.20.0"
-source = "git+https://github.com/eth-act/ere-guests?tag=v0.20.0#d8682fa53fd960c42ca0ac1eefccda0d80fe59e0"
+version = "0.20.2"
+source = "git+https://github.com/eth-act/ere-guests?tag=v0.20.2#963dbc8d52eaa26a066be1ea891084fde144a69a"
 dependencies = [
  "libssz",
  "libssz-derive",
