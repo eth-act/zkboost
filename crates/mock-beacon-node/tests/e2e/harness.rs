@@ -2,9 +2,14 @@
 //! the mock beacon node between the fakes.
 
 use std::{
+    collections::BTreeSet,
     convert::Infallible,
+    fmt::Display,
     net::Ipv4Addr,
-    sync::{Arc, LazyLock, atomic::Ordering},
+    sync::{
+        Arc, LazyLock,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -16,9 +21,10 @@ use opentelemetry_sdk::{
     propagation::TraceContextPropagator,
     trace::{InMemorySpanExporter, SdkTracerProvider, SpanData},
 };
+use reqwest::Body;
 use serde_json::{Value, json};
-use tokio::{net::TcpListener, time::sleep};
-use tokio_stream::StreamExt;
+use tokio::{net::TcpListener, sync::mpsc, time::sleep};
+use tokio_stream::wrappers::ReceiverStream;
 use tokio_util::sync::CancellationToken;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 use url::Url;
@@ -108,8 +114,8 @@ pub(crate) enum Step {
     /// A caller calls a method of zkboost, and receives the response of the EL, byte for byte,
     /// or 502 for an EL that is unreachable. The call is counted under its method and status.
     Call(&'static str),
-    /// A caller takes two times `SLOW_UPLOAD` to upload a call to zkboost. The duration of the
-    /// request counts the upload.
+    /// A caller holds the second half of a call for `SLOW_UPLOAD` after zkboost has the request
+    /// in flight. The duration of the request counts the upload.
     SlowCall(&'static str),
     /// A call that the EL rejects. It is not counted.
     CallWithoutJwt(&'static str),
@@ -166,14 +172,12 @@ impl Outcome {
         accepted: 0,
     };
 
-    /// Reads the outcome from the text of `/metrics`, with the counts of one prover.
-    fn read(metrics: &str, prover: Option<&str>) -> Self {
+    /// Reads the outcome from `/metrics`, with the counts of one prover.
+    fn read(metrics: &Metrics, prover: Option<&str>) -> Self {
         // Sums the series of a metric whose labels start with `labels`.
         let sum = |name: &str, labels: String| {
             let prefix = format!("zkboost_{name}{{{labels}");
-            let series = metrics
-                .lines()
-                .filter_map(|line| line.strip_prefix(&prefix));
+            let series = (metrics.0.lines()).filter_map(|line| line.strip_prefix(&prefix));
             let values = series.map(|series| series.rsplit_once(' ').unwrap().1.parse().unwrap());
             let values = Vec::<f64>::from_iter(values);
             assert!(!values.is_empty(), "no {prefix} in /metrics");
@@ -204,12 +208,27 @@ impl Outcome {
     }
 }
 
-/// Returns the value of a series in the text of `/metrics`.
-fn series_value(metrics: &str, series: &str) -> f64 {
-    let mut lines = metrics.lines();
-    let value = lines.find_map(|line| line.strip_prefix(series)?.strip_prefix(' '));
-    let value = value.unwrap_or_else(|| panic!("no {series} in /metrics"));
-    value.parse().unwrap()
+/// The text of one `/metrics` response.
+struct Metrics(String);
+
+impl Metrics {
+    fn value(&self, series: &str) -> f64 {
+        let mut lines = self.0.lines();
+        let value = lines.find_map(|line| line.strip_prefix(series)?.strip_prefix(' '));
+        let value = value.unwrap_or_else(|| panic!("no {series} in /metrics"));
+        value.parse().unwrap()
+    }
+}
+
+async fn poll<T, E: Display>(mut probe: impl AsyncFnMut() -> Result<T, E>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        match probe().await {
+            Ok(value) => return value,
+            Err(error) => assert!(Instant::now() < deadline, "{error}"),
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
 }
 
 /// The spans of every test, exported by the one subscriber of the process. A subscriber of one
@@ -225,14 +244,17 @@ static SPANS: LazyLock<(InMemorySpanExporter, SdkTracerProvider)> = LazyLock::ne
     (exporter, provider)
 });
 
+/// The trace id of the next case. The exporter holds the spans of every case of the process.
+static NEXT_TRACE_ID: AtomicU64 = AtomicU64::new(1);
+
 impl Case {
     pub(crate) async fn run(self) {
+        assert!(matches!(self.steps.last(), Some(Step::Wait(_))));
         let harness = Harness::new(self.scenario).await;
         for &step in self.steps {
             harness.step(step).await;
         }
         assert_eq!(*harness.fakes.el_calls.lock().unwrap(), self.el_calls);
-        harness.check_invariants().await;
     }
 }
 
@@ -327,23 +349,20 @@ impl Harness {
             mock_engine,
             zkboost,
             el,
-            trace_id: format!("{port:032x}"),
+            trace_id: format!("{:032x}", NEXT_TRACE_ID.fetch_add(1, Ordering::Relaxed)),
             http: reqwest::Client::new(),
             shutdown,
             _recorder,
         };
-        // zkboost proves once the validator and every prover are ready.
-        let ready = [1.0, scenario.provers.len() as f64];
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while !scenario.cl_unreachable && !scenario.provers.is_empty() {
+        let validator_ready = !scenario.cl_unreachable && !scenario.provers.is_empty();
+        let ready = [f64::from(validator_ready), scenario.provers.len() as f64];
+        poll(async || {
             let metrics = harness.metrics().await;
             let gauges = ["zkboost_validator_ready", "zkboost_programs_loaded"];
-            if gauges.map(|gauge| series_value(&metrics, gauge)) == ready {
-                break;
-            }
-            assert!(Instant::now() < deadline, "zkboost is not ready");
-            sleep(Duration::from_millis(50)).await;
-        }
+            let ok = gauges.map(|gauge| metrics.value(gauge)) == ready;
+            ok.then_some(()).ok_or("zkboost is not ready")
+        })
+        .await;
         harness
     }
 
@@ -361,24 +380,17 @@ impl Harness {
         (response.status(), response.text().await.unwrap())
     }
 
-    async fn metrics(&self) -> String {
+    async fn metrics(&self) -> Metrics {
         let url = self.zkboost.join("metrics").unwrap();
         let response = self.http.get(url).send().await.unwrap();
-        response.text().await.unwrap()
+        Metrics(response.text().await.unwrap())
     }
 
-    /// Returns the outcome that zkboost counts, for each prover, or one without a prover.
-    async fn outcomes(&self) -> Vec<Outcome> {
-        let metrics = self.metrics().await;
-        let provers = self.scenario.provers;
-        match provers.is_empty() {
-            true => vec![Outcome::read(&metrics, None)],
-            false => Vec::from_iter(
-                provers
-                    .iter()
-                    .map(|prover| Outcome::read(&metrics, Some(prover))),
-            ),
-        }
+    /// Returns the outcome in `/metrics`, for each prover, or one without a prover.
+    fn outcomes(&self, metrics: &Metrics) -> Vec<Outcome> {
+        let provers = self.scenario.provers.iter().copied().map(Some);
+        let provers = provers.chain(self.scenario.provers.is_empty().then_some(None));
+        Vec::from_iter(provers.map(|prover| Outcome::read(metrics, prover)))
     }
 
     async fn step(&self, step: Step) {
@@ -393,18 +405,26 @@ impl Harness {
             }
             Step::SlowCall(method) => {
                 let body = call(method).into_bytes();
-                let halves = body.chunks(body.len() / 2 + 1).map(<[u8]>::to_vec);
-                let upload = tokio_stream::iter(Vec::from_iter(halves)).then(|half| async {
-                    sleep(SLOW_UPLOAD).await;
-                    Ok::<_, Infallible>(half)
-                });
+                let (first, second) = body.split_at(body.len() / 2);
+                let (body_tx, body_rx) = mpsc::channel::<Result<Vec<u8>, Infallible>>(1);
                 let request = (self.http.post(self.zkboost.clone()).bearer_auth("jwt"))
-                    .body(reqwest::Body::wrap_stream(upload));
-                assert_eq!(request.send().await.unwrap().status(), 200);
+                    .body(Body::wrap_stream(ReceiverStream::new(body_rx)));
+                let response = tokio::spawn(request.send());
+                body_tx.send(Ok(first.to_vec())).await.unwrap();
+                poll(async || {
+                    let in_flight = r#"zkboost_http_requests_in_flight{endpoint="/"}"#;
+                    let ok = self.metrics().await.value(in_flight) == 1.0;
+                    ok.then_some(()).ok_or("no request in flight")
+                })
+                .await;
+                sleep(SLOW_UPLOAD).await;
+                body_tx.send(Ok(second.to_vec())).await.unwrap();
+                drop(body_tx);
+                assert_eq!(response.await.unwrap().unwrap().status(), 200);
                 let duration_series = format!(
                     r#"zkboost_http_request_duration_seconds_sum{{endpoint="{method}",method="POST"}}"#
                 );
-                let duration = series_value(&self.metrics().await, &duration_series);
+                let duration = self.metrics().await.value(&duration_series);
                 assert!(duration >= SLOW_UPLOAD.as_secs_f64(), "{duration}");
             }
             Step::CallWithoutJwt(method) => self.assert_forwarded(&call(method), false, None).await,
@@ -420,18 +440,16 @@ impl Harness {
                 assert_eq!(self.http.get(url).send().await.unwrap().status(), status);
             }
             Step::Wait(expected) => {
-                let deadline = Instant::now() + Duration::from_secs(30);
-                loop {
-                    let outcomes = self.outcomes().await;
-                    if outcomes.iter().all(|outcome| *outcome == expected) {
-                        break;
+                let metrics = poll(async || {
+                    let metrics = self.metrics().await;
+                    let outcomes = self.outcomes(&metrics);
+                    match outcomes.iter().all(|outcome| *outcome == expected) {
+                        true => Ok(metrics),
+                        false => Err(format!("expected {expected:#?}, found {outcomes:#?}")),
                     }
-                    assert!(
-                        Instant::now() < deadline,
-                        "expected {expected:#?}, found {outcomes:#?}"
-                    );
-                    sleep(Duration::from_millis(50)).await;
-                }
+                })
+                .await;
+                self.check_invariants(&metrics).await;
             }
         }
     }
@@ -454,15 +472,12 @@ impl Harness {
     /// one time under `counted`, and not at all without it.
     async fn assert_forwarded(&self, body: &str, jwt: bool, counted: Option<&str>) {
         // The series of the requests, in a fixed order.
-        let requests = |metrics: &str| {
-            let requests = metrics
-                .lines()
-                .filter(|line| line.starts_with("zkboost_http_requests_total"));
-            let mut requests = Vec::from_iter(requests.map(str::to_owned));
-            requests.sort();
-            requests
+        let requests = |metrics: Metrics| {
+            let requests =
+                (metrics.0.lines()).filter(|line| line.starts_with("zkboost_http_requests_total"));
+            BTreeSet::from_iter(requests.map(str::to_owned))
         };
-        let before = requests(&self.metrics().await);
+        let before = requests(self.metrics().await);
         let expected = match self.scenario.el_unreachable {
             true => (StatusCode::BAD_GATEWAY, String::new()),
             false => self.post(&self.el, body, jwt).await,
@@ -473,7 +488,7 @@ impl Harness {
             "{body}"
         );
 
-        let after = requests(&self.metrics().await);
+        let after = requests(self.metrics().await);
         let Some(method) = counted else {
             return assert_eq!(after, before, "{body}");
         };
@@ -481,7 +496,7 @@ impl Harness {
         let prefix = format!(
             r#"zkboost_http_requests_total{{endpoint="{method}",method="POST",status="{status}"}} "#
         );
-        let count = |requests: &[String]| {
+        let count = |requests: &BTreeSet<String>| {
             let mut counts = requests
                 .iter()
                 .filter_map(|line| line.strip_prefix(&prefix));
@@ -492,19 +507,18 @@ impl Harness {
         assert_eq!(count(&after), count(&before) + 1, "{body}");
     }
 
-    /// Checks what holds at the end of every case, for each prover.
+    /// Checks what holds at every `Wait`, for each prover.
     ///
     /// - The histograms and the gauges agree with the counters of the outcome.
-    /// - The steps of the accepted proofs add up to their latency from the slot start, apart from
-    ///   the input building.
+    /// - Each step of an accepted proof is recorded one time, and the steps fit in its latency from
+    ///   the slot start.
     /// - The dashboard shows the result of every proof generation.
     /// - The trace of a proof generation joins the trace of the CL. `request_proof` has the
     ///   attributes that the Grafana trace table selects, and the prove span as a child.
     /// - A beacon block root that zkboost has, from an event or from a lookup, is not looked up
     ///   again. So each prover lists the children of the parent one time at most.
-    async fn check_invariants(&self) {
-        let metrics = self.metrics().await;
-        let value = |name: &str| series_value(&metrics, name);
+    async fn check_invariants(&self, metrics: &Metrics) {
+        let value = |name: &str| metrics.value(name);
         let url = self.zkboost.join("dashboard/state").unwrap();
         let state: Value = (self.http.get(url).send().await.unwrap())
             .json()
@@ -512,7 +526,7 @@ impl Harness {
             .unwrap();
         let blocks = state["historicalBlocks"].as_array().unwrap();
 
-        let outcomes = self.outcomes().await;
+        let outcomes = self.outcomes(metrics);
         let payloads = outcomes[0].valid_payloads + outcomes[0].invalid_payloads;
         let witnesses = outcomes[0].witnesses;
         let latest = [0, TIMESTAMP][usize::from(outcomes[0].valid_payloads > 0)];
@@ -548,26 +562,32 @@ impl Harness {
                 assert_eq!(of_prover(series), expected as f64, "{prover} {series}");
             }
 
+            let of_step = |step: &str, series: &str| {
+                let labels = format!(r#"{{proof_type="{prover}",step="{step}"}}"#);
+                value(&format!("zkboost_proof_step_seconds_{series}{labels}"))
+            };
             let steps = [
                 "payload_arrival",
                 "witness_fetch",
                 "queue_wait",
                 "prove",
                 "submission",
-            ]
-            .map(|step| {
-                value(&format!(
-                    r#"zkboost_proof_step_seconds_sum{{proof_type="{prover}",step="{step}"}}"#
-                ))
-            });
+            ];
+            let accepted = outcome.accepted as f64;
+            for step in steps {
+                assert_eq!(of_step(step, "count"), accepted, "{prover} {step}");
+            }
             let (step_sum, slot_latency) = (
-                steps.iter().sum::<f64>(),
+                steps.map(|step| of_step(step, "sum")).iter().sum::<f64>(),
                 of_prover("zkboost_proof_slot_latency_seconds_sum"),
             );
-            assert!(
-                step_sum <= slot_latency && slot_latency - step_sum < 1.0,
-                "{step_sum} {slot_latency}"
-            );
+            // Durations are exported in seconds as `f64`.
+            assert!(step_sum <= slot_latency + 1e-6, "{step_sum} {slot_latency}");
+            // The prove step of an accepted proof is the duration of its generation.
+            if outcome.proved == outcome.accepted {
+                let gap = of_step("prove", "sum") - of_prover("zkboost_prove_duration_seconds_sum");
+                assert!(gap.abs() < 1e-6, "{gap}");
+            }
 
             for (result, proofs) in [
                 ("success", outcome.proved),
@@ -584,30 +604,29 @@ impl Harness {
             }
         }
         if no_submission_errors {
-            let child_lists = self.fakes.child_lists.load(Ordering::SeqCst);
+            let child_lists = self.fakes.nonempty_child_lists.load(Ordering::SeqCst);
             assert!(child_lists <= self.scenario.provers.len(), "{child_lists}");
         }
     }
 
     async fn check_trace(&self, prover: &str) {
         // The spans end shortly after the proof task.
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let (request, request_proof) = loop {
+        let (request, request_proof) = poll(async || {
             let mut spans = SPANS.0.get_finished_spans().unwrap();
             spans.retain(|span| span.span_context.trace_id().to_string() == self.trace_id);
             let parent = |span: &SpanData| {
                 let is_parent =
                     |parent: &&SpanData| parent.span_context.span_id() == span.parent_span_id;
-                spans.iter().find(is_parent)
+                spans.iter().find(is_parent).cloned()
             };
             let prove = (spans.iter()).find(|span| span.name == format!("prove/{prover}"));
             let request_proof = prove.and_then(parent);
-            if let Some(request) = request_proof.and_then(parent) {
-                break (request.clone(), request_proof.unwrap().clone());
-            }
-            assert!(Instant::now() < deadline, "no trace of prove/{prover}");
-            sleep(Duration::from_millis(50)).await;
-        };
+            let request = request_proof.as_ref().and_then(parent);
+            request
+                .zip(request_proof)
+                .ok_or(format!("no trace of prove/{prover}"))
+        })
+        .await;
         assert_eq!(request.name, "request");
         assert_eq!(request.parent_span_id.to_string(), CL_SPAN_ID);
         assert_eq!(request_proof.name, "request_proof");

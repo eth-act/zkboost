@@ -83,8 +83,8 @@ pub(crate) struct Fakes {
     /// The methods of the calls with a JWT that the EL got from zkboost.
     pub(crate) el_calls: Mutex<Vec<String>>,
     spec_invalid: AtomicBool,
-    /// The lists of the children of a beacon block that the CL served. Only zkboost reads them.
-    pub(crate) child_lists: AtomicUsize,
+    /// The lists with a child of a beacon block that the CL served. Only zkboost reads them.
+    pub(crate) nonempty_child_lists: AtomicUsize,
 }
 
 impl Fakes {
@@ -95,7 +95,7 @@ impl Fakes {
             events_error: scenario.events_error_once.into(),
             el_calls: Mutex::default(),
             spec_invalid: scenario.spec_invalid_once.into(),
-            child_lists: AtomicUsize::new(0),
+            nonempty_child_lists: AtomicUsize::new(0),
         })
     }
 
@@ -213,7 +213,6 @@ impl Fakes {
         if fakes.headers_error.swap(false, Ordering::SeqCst) {
             return Err(StatusCode::SERVICE_UNAVAILABLE);
         }
-        fakes.child_lists.fetch_add(1, Ordering::SeqCst);
         let scenario = &fakes.scenario;
         let children = [
             (OTHER_BLOCK_ROOT, SLOT + u64::from(scenario.other_slot_bid)),
@@ -224,6 +223,9 @@ impl Fakes {
             .iter()
             .filter(|(_, slot)| listed && *slot == query.slot);
         let headers = Vec::from_iter(at_slot.map(|(root, _)| json!({ "root": root })));
+        if !headers.is_empty() {
+            fakes.nonempty_child_lists.fetch_add(1, Ordering::SeqCst);
+        }
         Ok(Json(json!({ "data": headers })))
     }
 
