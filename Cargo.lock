@@ -2941,7 +2941,7 @@ dependencies = [
 
 [[package]]
 name = "mock-beacon-node"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "alloy-primitives",
  "anyhow",
@@ -5961,7 +5961,7 @@ dependencies = [
 
 [[package]]
 name = "zkboost-server"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "alloy-eips",
  "alloy-primitives",
