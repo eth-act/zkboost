@@ -301,7 +301,7 @@ version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "40c48f72fd53cd289104fc64099abca73db4166ad86ea0b4341abe65af83dadc"
 dependencies = [
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -312,7 +312,7 @@ checksum = "291e6a250ff86cd4a820112fb8898808a366d8f9f58ce16d1f538353ad55747d"
 dependencies = [
  "anstyle",
  "once_cell_polyfill",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1553,20 +1553,10 @@ checksum = "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f"
 
 [[package]]
 name = "ere-catalog"
-version = "0.20.2"
-source = "git+https://github.com/eth-act/ere?tag=v0.20.2#4d21321114d3423f67c8e447e4b1d9f1b786789f"
-dependencies = [
- "ere-util-build 0.20.2",
- "serde",
- "strum 0.27.2",
-]
-
-[[package]]
-name = "ere-catalog"
 version = "0.20.4"
 source = "git+https://github.com/eth-act/ere?tag=v0.20.4#f37c6f4a2e622c3368e23a2c8bb8b7ffca3e2d76"
 dependencies = [
- "ere-util-build 0.20.4",
+ "ere-util-build",
  "serde",
  "strum 0.27.2",
 ]
@@ -1651,14 +1641,6 @@ dependencies = [
 
 [[package]]
 name = "ere-util-build"
-version = "0.20.2"
-source = "git+https://github.com/eth-act/ere?tag=v0.20.2#4d21321114d3423f67c8e447e4b1d9f1b786789f"
-dependencies = [
- "cargo_metadata",
-]
-
-[[package]]
-name = "ere-util-build"
 version = "0.20.4"
 source = "git+https://github.com/eth-act/ere?tag=v0.20.4#f37c6f4a2e622c3368e23a2c8bb8b7ffca3e2d76"
 dependencies = [
@@ -1686,7 +1668,7 @@ version = "0.20.4"
 source = "git+https://github.com/eth-act/ere?tag=v0.20.4#f37c6f4a2e622c3368e23a2c8bb8b7ffca3e2d76"
 dependencies = [
  "bincode",
- "ere-util-build 0.20.4",
+ "ere-util-build",
  "ere-verifier-core",
  "serde",
  "thiserror 2.0.18",
@@ -1700,7 +1682,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2948,7 +2930,7 @@ dependencies = [
  "axum",
  "bls",
  "clap",
- "ere-catalog 0.20.4",
+ "ere-catalog",
  "ere-verifier-rust",
  "ethereum_serde_utils",
  "metrics",
@@ -3004,7 +2986,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3931,7 +3913,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4423,8 +4405,8 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "stateless-validator-catalog"
-version = "0.20.2"
-source = "git+https://github.com/eth-act/ere-guests?tag=v0.20.2#963dbc8d52eaa26a066be1ea891084fde144a69a"
+version = "0.20.3"
+source = "git+https://github.com/eth-act/ere-guests?tag=v0.20.3#9f81852cab2114471a72b47a84a0dde02c5bdf8b"
 dependencies = [
  "serde",
  "serde_json",
@@ -4433,8 +4415,8 @@ dependencies = [
 
 [[package]]
 name = "stateless-validator-common"
-version = "0.20.2"
-source = "git+https://github.com/eth-act/ere-guests?tag=v0.20.2#963dbc8d52eaa26a066be1ea891084fde144a69a"
+version = "0.20.3"
+source = "git+https://github.com/eth-act/ere-guests?tag=v0.20.3#9f81852cab2114471a72b47a84a0dde02c5bdf8b"
 dependencies = [
  "libssz",
  "libssz-derive",
@@ -4446,11 +4428,11 @@ dependencies = [
 
 [[package]]
 name = "stateless-validator-downloader"
-version = "0.20.2"
-source = "git+https://github.com/eth-act/ere-guests?tag=v0.20.2#963dbc8d52eaa26a066be1ea891084fde144a69a"
+version = "0.20.3"
+source = "git+https://github.com/eth-act/ere-guests?tag=v0.20.3#9f81852cab2114471a72b47a84a0dde02c5bdf8b"
 dependencies = [
  "anyhow",
- "ere-catalog 0.20.2",
+ "ere-catalog",
  "reqwest",
  "serde",
  "serde_json",
@@ -4629,10 +4611,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "82a72c767771b47409d2345987fda8628641887d5466101319899796367354a0"
 dependencies = [
  "fastrand",
- "getrandom 0.4.2",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5972,7 +5954,7 @@ dependencies = [
  "bls",
  "bytes",
  "clap",
- "ere-catalog 0.20.4",
+ "ere-catalog",
  "ere-cluster-client-zisk",
  "ere-codec",
  "ere-server-client",

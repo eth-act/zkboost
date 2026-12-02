@@ -80,8 +80,8 @@ ere-server-client = { git = "https://github.com/eth-act/ere", tag = "v0.20.4" }
 ere-verifier-rust = { git = "https://github.com/eth-act/ere", tag = "v0.20.4" }
 
 # ere-guests
-stateless-validator-common = { git = "https://github.com/eth-act/ere-guests", tag = "v0.20.2", features = ["host"] }
-stateless-validator-downloader = { git = "https://github.com/eth-act/ere-guests", tag = "v0.20.2" }
+stateless-validator-common = { git = "https://github.com/eth-act/ere-guests", tag = "v0.20.3", features = ["host"] }
+stateless-validator-downloader = { git = "https://github.com/eth-act/ere-guests", tag = "v0.20.3" }
 
 # local
 zkboost-server = { path = "crates/server" }
