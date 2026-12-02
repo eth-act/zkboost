@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.2](https://github.com/eth-act/zkboost/compare/v0.20.1...v0.20.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* update ere-guests to v0.20.3 ([#110](https://github.com/eth-act/zkboost/issues/110)) ([c9d2029](https://github.com/eth-act/zkboost/commit/c9d2029826d3b61d8ce2508533b47ee40c80ab68))
+
 ## [0.20.1](https://github.com/eth-act/zkboost/compare/v0.20.0...v0.20.1) (2026-11-29)
 
 
